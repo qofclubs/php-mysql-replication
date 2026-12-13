@@ -200,8 +200,9 @@ class BinLogSocketConnect
         }
 
         if ($this->config->heartbeatPeriod > 0.00) {
-            // master_heartbeat_period is in nanoseconds
-            $this->executeSQL('SET @master_heartbeat_period = ' . $this->config->heartbeatPeriod * 1000000000);
+            // the heartbeat period is in nanoseconds; MySQL 8.4 reads only the source_ name
+            $variable = BinLogServerInfo::isMySql84OrNewer($this->repository->getVersion()) ? 'source_heartbeat_period' : 'master_heartbeat_period';
+            $this->executeSQL('SET @' . $variable . ' = ' . $this->config->heartbeatPeriod * 1000000000);
 
             $this->logger->info('Heartbeat period set to ' . $this->config->heartbeatPeriod . ' seconds');
         }
