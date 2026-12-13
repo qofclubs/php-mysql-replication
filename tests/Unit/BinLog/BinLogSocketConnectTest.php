@@ -9,6 +9,7 @@ use MySQLReplication\BinLog\BinLogSocketConnect;
 use MySQLReplication\Config\ConfigBuilder;
 use MySQLReplication\Repository\RepositoryInterface;
 use MySQLReplication\Socket\SocketInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 
@@ -70,6 +71,28 @@ final class BinLogSocketConnectTest extends TestCase
         self::assertSame('', $socket->remaining);
     }
 
+    #[DataProvider('heartbeatVariableProvider')]
+    public function testHeartbeatVariableOfTheServerVersion(string $version, string $variable): void
+    {
+        $socket = $this->connect([
+            $this->handshake('mysql_native_password'),
+            self::OK,
+            self::OK, // SET heartbeat period
+            ...self::COMMAND_RESPONSES,
+        ], $version, 2.0);
+
+        self::assertSame('', $socket->remaining);
+        self::assertStringContainsString('SET @' . $variable . ' = 2000000000', implode('', $socket->written));
+    }
+
+    public static function heartbeatVariableProvider(): array
+    {
+        return [
+            'MySQL 8.0' => ['8.0.36', 'master_heartbeat_period'],
+            'MySQL 8.4' => ['8.4.3MySQL Community Server - GPL', 'source_heartbeat_period'],
+        ];
+    }
+
     public function testCachingSha2FullAuthIsRefused(): void
     {
         $this->expectException(BinLogException::class);
@@ -84,12 +107,15 @@ final class BinLogSocketConnectTest extends TestCase
     /**
      * @param string[] $packets payloads the server sends, in order
      */
-    private function connect(array $packets): object
+    private function connect(array $packets, string $version = '8.0.36', float $heartbeatPeriod = 0.0): object
     {
         $socket = new class(implode('', array_map(
             static fn (string $payload): string => substr(pack('V', strlen($payload)), 0, 3) . "\x00" . $payload,
             $packets
         ))) implements SocketInterface {
+            /** @var string[] */
+            public array $written = [];
+
             public function __construct(public string $remaining)
             {
             }
@@ -111,11 +137,12 @@ final class BinLogSocketConnectTest extends TestCase
 
             public function writeToSocket(string $data): void
             {
+                $this->written[] = $data;
             }
         };
 
         $repository = $this->createMock(RepositoryInterface::class);
-        $repository->method('getVersion')->willReturn('8.0.36');
+        $repository->method('getVersion')->willReturn($version);
         $repository->method('isCheckSum')->willReturn(false);
 
         $config = (new ConfigBuilder())
@@ -123,6 +150,7 @@ final class BinLogSocketConnectTest extends TestCase
             ->withPassword('secret')
             ->withBinLogFileName('binlog.000001')
             ->withBinLogPosition('4')
+            ->withHeartbeatPeriod($heartbeatPeriod)
             ->build();
 
         new BinLogSocketConnect($repository, $socket, new NullLogger(), $config);
