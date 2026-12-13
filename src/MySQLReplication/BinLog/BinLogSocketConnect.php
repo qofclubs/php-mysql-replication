@@ -17,6 +17,8 @@ class BinLogSocketConnect
     private const COM_REGISTER_SLAVE = 0x15;
     private const COM_BINLOG_DUMP_GTID = 0x1e;
     private const AUTH_SWITCH_PACKET = 254;
+    private const AUTH_MORE_DATA_PACKET = 0x01;
+    private const PERFORM_FULL_AUTHENTICATION = 0x04;
     /**
      * https://dev.mysql.com/doc/dev/mysql-server/latest/page_protocol_connection_phase.html 00 FE
      */
@@ -134,7 +136,12 @@ class BinLogSocketConnect
 
         // Check for AUTH_SWITCH_PACKET
         if (isset($response[0]) && ord($response[0]) === self::AUTH_SWITCH_PACKET) {
-            $this->switchAuth($response);
+            $authPlugin = $this->switchAuth($response);
+            $response = $this->getResponse();
+        }
+
+        if ($authPlugin === BinLogAuthPluginMode::CachingSha2Password) {
+            $this->finishCachingSha2Authentication($response);
         }
 
         $this->logger->info('User authenticated');
@@ -322,7 +329,7 @@ class BinLogSocketConnect
         $this->logger->info('Set binlog to start from: ' . $binFileName . ':' . $binFilePos);
     }
 
-    private function switchAuth(string $response): void
+    private function switchAuth(string $response): BinLogAuthPluginMode
     {
         // skip AUTH_SWITCH_PACKET byte
         $offset = 1;
@@ -333,5 +340,32 @@ class BinLogSocketConnect
         $this->logger->info('Auth switch packet received, switching to ' . $authPluginSwitched->value);
 
         $this->socket->writeToSocket(pack('L', (strlen($auth)) | (3 << 24)) . $auth);
+
+        return $authPluginSwitched;
+    }
+
+    /**
+     * caching_sha2_password answers with AuthMoreData (0x01) before the final OK, which must be read here so that
+     * later commands each see their own response. Backported from upstream v13.0.0.
+     *
+     * @see https://dev.mysql.com/doc/dev/mysql-server/latest/page_caching_sha2_authentication_exchanges.html
+     */
+    private function finishCachingSha2Authentication(string $response): void
+    {
+        if (!isset($response[0]) || ord($response[0]) !== self::AUTH_MORE_DATA_PACKET) {
+            return;
+        }
+
+        if (isset($response[1]) && ord($response[1]) === self::PERFORM_FULL_AUTHENTICATION) {
+            // full authentication sends the password itself, which needs TLS: not supported by this client
+            throw new BinLogException(
+                'caching_sha2_password full authentication required (the user is not in the server auth cache). ' .
+                'This client supports only fast authentication: connect once with another client over TLS to fill the cache.',
+                0
+            );
+        }
+
+        // after fast_auth_success: the final OK
+        $this->getResponse();
     }
 }
