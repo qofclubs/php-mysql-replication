@@ -7,6 +7,7 @@ namespace MySQLReplication\Repository;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception;
 use MySQLReplication\BinLog\BinLogException;
+use MySQLReplication\BinLog\BinLogServerInfo;
 use MySQLReplication\Exception\MySQLReplicationException;
 
 readonly class MySQLRepository implements RepositoryInterface, PingableConnection
@@ -70,8 +71,9 @@ readonly class MySQLRepository implements RepositoryInterface, PingableConnectio
 
     public function getMasterStatus(): MasterStatusDTO
     {
+        $query = BinLogServerInfo::isMySql84OrNewer($this->getVersion()) ? 'SHOW BINARY LOG STATUS' : 'SHOW MASTER STATUS';
         $data = $this->getConnection()
-            ->fetchAssociative('SHOW MASTER STATUS');
+            ->fetchAssociative($query);
         if (empty($data)) {
             throw new BinLogException(
                 MySQLReplicationException::BINLOG_NOT_ENABLED,

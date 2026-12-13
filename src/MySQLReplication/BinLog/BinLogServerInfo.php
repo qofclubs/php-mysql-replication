@@ -100,6 +100,17 @@ readonly class BinLogServerInfo
         );
     }
 
+    /**
+     * MySQL 8.4 removed the master/slave statements and variables replaced by binary log/source ones.
+     * $version is RepositoryInterface::getVersion(), which may carry suffixes (e.g. "8.4.3MySQL Community Server").
+     */
+    public static function isMySql84OrNewer(string $version): bool
+    {
+        return !str_contains($version, self::MYSQL_VERSION_MARIADB)
+            && preg_match('/^\d+(?:\.\d+)*/', $version, $matches) === 1
+            && version_compare($matches[0], '8.4', '>=');
+    }
+
     public function isMariaDb(): bool
     {
         return $this->versionName === self::MYSQL_VERSION_MARIADB;

@@ -13,6 +13,7 @@ use MySQLReplication\Repository\FieldDTOCollection;
 use MySQLReplication\Repository\MasterStatusDTO;
 use MySQLReplication\Repository\MySQLRepository;
 use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class MySQLRepositoryTest extends TestCase
@@ -102,6 +103,28 @@ class MySQLRepositoryTest extends TestCase
             ->willReturn($expected);
 
         self::assertEquals(MasterStatusDTO::makeFromArray($expected), $this->mySQLRepositoryTest->getMasterStatus());
+    }
+
+    #[DataProvider('masterStatusQueryProvider')]
+    public function testShouldGetMasterStatusWithTheQueryOfTheServerVersion(string $version, string $query): void
+    {
+        $this->connection->method('fetchAllAssociative')
+            ->willReturn([['Value' => $version], ['Value' => 'MySQL Community Server - GPL']]);
+        $this->connection->expects(self::once())
+            ->method('fetchAssociative')
+            ->with($query)
+            ->willReturn(['File' => 'binlog.000001', 'Position' => 4]);
+
+        self::assertSame('binlog.000001', $this->mySQLRepositoryTest->getMasterStatus()->file);
+    }
+
+    public static function masterStatusQueryProvider(): array
+    {
+        return [
+            'MySQL 8.0' => ['8.0.36', 'SHOW MASTER STATUS'],
+            'MySQL 8.4' => ['8.4.3', 'SHOW BINARY LOG STATUS'],
+            'MariaDB' => ['10.11.6-MariaDB', 'SHOW MASTER STATUS'],
+        ];
     }
 
     public function testShouldReconnect(): void
